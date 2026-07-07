@@ -20,12 +20,16 @@ jobs:
       any-changed-files: ${{ steps.changed-cli-files.outputs.cli_any_changed }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           fetch-depth: 0
           persist-credentials: false
+          # Required since actions/checkout v7 to check out fork PR code from a
+          # pull_request_target workflow. Code is only diffed (never executed)
+          # and credentials are not persisted.
+          allow-unsafe-pr-checkout: true
       - name: Find changed cli files
         id: changed-cli-files
         uses: step-security/changed-files@2e07db73e5ccdb319b9a6c7766bd46d39d304bad
@@ -49,19 +53,29 @@ jobs:
     environment: automation
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           # Needs to run with PROJEN_GITHUB_TOKEN because we need permissions to force push the branch
-          token: ${{ secrets.PROJEN_GITHUB_TOKEN }}
+          token: ${{ secrets.PROJEN_GITHUB_TOKEN || github.token }}
           ref: ${{ github.event.pull_request.head.sha }}
           repository: ${{ github.event.pull_request.head.repo.full_name }}
+          # Required since actions/checkout v7 to check out fork PR code from a
+          # pull_request_target workflow. Code is force-pushed to the test
+          # pipeline (never executed here) and gated behind the test-pipeline
+          # environment approval.
+          allow-unsafe-pr-checkout: true
       - name: Submit to test-pipeline
+        if: ${{ secrets.PROJEN_GITHUB_TOKEN != '' }}
         run: |
           git config --global user.name 'aws-cdk-automation'
           git config --global user.email 'aws-cdk-automation@users.noreply.github.com'
           git push --force --atomic https://github.com/${{ github.repository }}.git FETCH_HEAD:test-main-pipeline
+      - name: Skip test-pipeline submit when token is unavailable
+        if: ${{ secrets.PROJEN_GITHUB_TOKEN == '' }}
+        run: echo "PROJEN_GITHUB_TOKEN is not configured; skipping test-main-pipeline submission"
       - name: Explain next steps
         uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b
+        if: ${{ secrets.PROJEN_GITHUB_TOKEN != '' }}
         with:
           message: |
             :arrow_right: **PR build request submitted to `test-main-pipeline`** :arrow_left:
